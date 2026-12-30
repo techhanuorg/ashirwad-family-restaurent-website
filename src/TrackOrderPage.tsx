@@ -25,6 +25,10 @@ export function TrackOrderPage() {
 
   useEffect(() => {
     if (!trackingToken) return;
+    const apiBase = (
+      import.meta.env.VITE_POS_API_URL || 'https://ashirwad-familiy-restaurent-management.onrender.com'
+    ).replace(/\/+$/, '');
+
     const load = () => {
       fetchTrackOrder(trackingToken)
         .then((d) => {
@@ -34,8 +38,42 @@ export function TrackOrderPage() {
         .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load order status'));
     };
     load();
-    const t = setInterval(load, 8000);
-    return () => clearInterval(t);
+
+    let sseConnected = false;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    const startFallback = () => {
+      if (pollTimer) return;
+      pollTimer = setInterval(() => {
+        if (document.visibilityState === 'visible') load();
+      }, 5000);
+    };
+    const stopFallback = () => {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    };
+
+    const es = new EventSource(`${apiBase}/api/events/public/${encodeURIComponent(trackingToken)}`);
+    es.onopen = () => {
+      sseConnected = true;
+      stopFallback();
+    };
+    es.onmessage = () => load();
+    es.onerror = () => {
+      sseConnected = false;
+      startFallback();
+    };
+    const onVis = () => {
+      if (!sseConnected && document.visibilityState === 'visible') load();
+    };
+    document.addEventListener('visibilitychange', onVis);
+
+    return () => {
+      es.close();
+      stopFallback();
+      document.removeEventListener('visibilitychange', onVis);
+    };
   }, [trackingToken]);
 
   const currentIdx = order ? getStepIndex(order) : 0;
